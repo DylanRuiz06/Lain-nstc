@@ -3,6 +3,10 @@
 Desarrollo por defecto; en producción se configura con variables de entorno.
 """
 import os
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
 STATIC_ROOT = BASE_DIR / "staticfiles"
 ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
 if os.environ.get("RENDER_EXTERNAL_HOSTNAME"):
