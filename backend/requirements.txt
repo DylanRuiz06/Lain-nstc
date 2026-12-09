@@ -1,3 +1,7 @@
 Django>=5.2,<7
 djangorestframework>=3.16,<3.19
 django-cors-headers>=4.9,<5
+gunicorn>=23,<24
+whitenoise>=6.8,<7
+dj-database-url>=2.3,<4
+psycopg2-binary>=2.9,<3

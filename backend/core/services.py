@@ -1,14 +1,3 @@
-"""Lógica principal de Lain.
-
-Aquí viven las cuatro funciones del core, escritas de forma simple:
-- evaluar_par / evaluar_grupo: compatibilidad.
-- evaluar_capacidad: carga biológica, grupos y zonas.
-- generar_setups: algoritmo voraz de planificación.
-- recomendar_expansion: especies que se pueden añadir.
-
-No hay capa de repositorios ni patrones complejos: las funciones consultan
-los modelos directamente.
-"""
 from django.db.models import Q
 
 from .models import (
@@ -30,7 +19,7 @@ PESO_PRINCIPIANTE = 10
 
 MAX_ESPECIES = 6
 MAX_PLANTAS = 2
-UMBRAL_GENERACION = 70
+UMBRAL_GENERACION = 10
 RESERVA_PLANTAS = 2.0
 
 PREFIJO_OK = "OK: "
@@ -38,12 +27,9 @@ PREFIJO_AVISO = "AVISO: "
 PREFIJO_CONFLICTO = "CONFLICTO: "
 
 
-# ---------------------------------------------------------------------------
 # Utilidades pequeñas
-# ---------------------------------------------------------------------------
 
 def _rango_solapado(min_a, max_a, min_b, max_b):
-    """Devuelve (mínimo, máximo) común o None si no hay solapamiento."""
     if None in (min_a, max_a, min_b, max_b):
         return None
     inferior = max(min_a, min_b)
@@ -54,7 +40,6 @@ def _rango_solapado(min_a, max_a, min_b, max_b):
 
 
 def _ventana_solapa(especie, ventana):
-    """Revisa si una especie entra en la ventana de pH y temperatura."""
     temp = _rango_solapado(
         especie.temp_min, especie.temp_max, ventana["temp_min"], ventana["temp_max"]
     )
@@ -65,7 +50,6 @@ def _ventana_solapa(especie, ventana):
 
 
 def _resumen_especie(especie):
-    """Datos cortos para las respuestas de compatibilidad."""
     return {
         "id": especie.id,
         "common_name": especie.common_name,
@@ -85,7 +69,6 @@ def _resumen_especie(especie):
 
 
 def _detalles_par(a, b):
-    """Datos estructurados para las tarjetas del comparador."""
     temp = _rango_solapado(a.temp_min, a.temp_max, b.temp_min, b.temp_max)
     ph = _rango_solapado(a.ph_min, a.ph_max, b.ph_min, b.ph_max)
     gh = _rango_solapado(a.gh_min, a.gh_max, b.gh_min, b.gh_max)
@@ -129,7 +112,6 @@ def _detalles_par(a, b):
 
 
 def _leer_razones(texto):
-    """Separa una evaluación guardada en razones y advertencias."""
     razones = []
     advertencias = []
     for linea in texto.split("\n"):
@@ -148,11 +130,6 @@ def _leer_razones(texto):
 
 
 def _carga_especie(especie, cantidad):
-    """Carga biológica simple en litros.
-
-    Peces: un litro por centímetro de tamaño adulto (mínimo 2 L).
-    Invertebrados: 1 L por unidad. Plantas: 0,5 L por unidad.
-    """
     if especie.kind == "planta":
         return 0.5 * cantidad
     if especie.kind == "invertebrado":
@@ -161,7 +138,7 @@ def _carga_especie(especie, cantidad):
 
 
 def _normalizar_items(items):
-    """Convierte [(especie, cantidad)] o [{species, quantity}] a una lista limpia."""
+    # convertir especie, cantidad una lista
     acumulado = {}
     for item in items or []:
         if isinstance(item, dict):
@@ -198,19 +175,10 @@ def _numero(valor, por_defecto=None):
         return por_defecto
 
 
-# ---------------------------------------------------------------------------
 # 1. Compatibilidad entre especies
-# ---------------------------------------------------------------------------
 
 def evaluar_par(especie_a, especie_b, usar_cache=True):
-    """Evalúa dos especies y guarda/reutiliza el resultado.
-
-    Reglas principales:
-    - Sin solapamiento de pH, temperatura o GH: incompatible.
-    - Depredación: el mayor mide 2,5 veces o más que el menor y es carnívoro/omnívoro.
-    - Agresivo con pacífico, consumo de plantas, aletas y territorio.
-    - Las relaciones curadas en SpeciesRelation tienen prioridad.
-    """
+    
     if especie_a.id == especie_b.id:
         return {
             "species_a": _resumen_especie(especie_a),
@@ -222,7 +190,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
             "details": _detalles_par(especie_a, especie_b),
         }
 
-    # El par se ordena por ID para no duplicar filas en la matriz.
+    # ordenar
     a, b = sorted([especie_a, especie_b], key=lambda s: s.id)
 
     guardado = None
@@ -261,7 +229,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
         hay_conflicto = True
         lineas.append(PREFIJO_CONFLICTO + mensaje)
 
-    # --- Condiciones del agua ---
+    # ver tema agua
     temp = _rango_solapado(a.temp_min, a.temp_max, b.temp_min, b.temp_max)
     if temp is None:
         marcar_conflicto(
@@ -297,7 +265,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
         if (gh[1] - gh[0]) < 3:
             marcar_aviso("El margen de dureza en común es muy estrecho.", 5)
 
-    # --- Plantas ---
+    # plantas
     if a.kind == "planta" and b.kind == "planta":
         marcar_ok("Ambas son plantas y no compiten por zonas de natación.")
     elif a.kind == "planta" or b.kind == "planta":
@@ -312,7 +280,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
         else:
             marcar_ok(f"{animal.common_name} no está marcada como consumidora de plantas.")
     else:
-        # --- Biología y comportamiento ---
+        # comportamiento
         mayor = a if a.adult_size_cm >= b.adult_size_cm else b
         menor = b if mayor is a else a
         if (
@@ -371,7 +339,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
         else:
             marcar_ok("Ocupan zonas de natación distintas.")
 
-    # --- Relaciones curadas ---
+    # Relaciones curadas 
     relacion = SpeciesRelation.objects.filter(
         Q(species_a=a, species_b=b) | Q(species_a=b, species_b=a)
     ).first()
@@ -424,7 +392,7 @@ def evaluar_par(especie_a, especie_b, usar_cache=True):
 
 
 def evaluar_grupo(lista_especies):
-    """Evalúa todos los pares de un grupo."""
+   
     unicas = []
     vistos = set()
     for especie in lista_especies:
@@ -446,13 +414,10 @@ def evaluar_grupo(lista_especies):
 
     return {"status": estado, "pairs": pares}
 
+# 2. Capacidad
 
-# ---------------------------------------------------------------------------
-# 2. Capacidad y distribución
-# ---------------------------------------------------------------------------
 
 def evaluar_capacidad(volumen_litros, items):
-    """Calcula carga biológica, grupos mínimos y distribución por zonas."""
     volumen = _entero(volumen_litros, 0)
     zonas = {"superior": 0, "media": 0, "fondo": 0}
     advertencias = []
@@ -571,20 +536,17 @@ def calcular_rangos_compatibles(lista_especies):
     return resultado
 
 
-# ---------------------------------------------------------------------------
 # 3. Generador de setups
-# ---------------------------------------------------------------------------
 
 def _puntuar_candidata(especie, elegidas, pares, color_ids, tema, zonas, principiantes):
-    """Puntúa una candidata de 0 a 100 con los pesos del proyecto."""
-    # Compatibilidad: 40 puntos.
+    # Compatibilidad: 40 puntos
     if elegidas and pares:
         promedio = sum(par["score"] for par in pares) / len(pares)
         puntos_compatibilidad = promedio / 100 * PESO_COMPATIBILIDAD
     else:
         puntos_compatibilidad = PESO_COMPATIBILIDAD
 
-    # Colores: 20 puntos. Sin preferencia se dan 10 puntos neutrales.
+    # Colores: 20 puntos
     if color_ids:
         colores_especie = {sc.color_id for sc in especie.species_colors.all()}
         coincidencias = len(set(color_ids) & colores_especie)
@@ -592,7 +554,7 @@ def _puntuar_candidata(especie, elegidas, pares, color_ids, tema, zonas, princip
     else:
         puntos_color = PESO_COLORES / 2
 
-    # Temática: 15 puntos.
+    # Tematica: 15 puntos
     if tema is not None:
         puntos_tema = (
             PESO_TEMATICA
@@ -602,13 +564,13 @@ def _puntuar_candidata(especie, elegidas, pares, color_ids, tema, zonas, princip
     else:
         puntos_tema = PESO_TEMATICA / 2
 
-    # Zona preferida: 15 puntos.
+    # Zona preferida: 15 puntos
     if zonas:
         puntos_zona = PESO_ZONA if especie.swim_zone in zonas else 0
     else:
         puntos_zona = PESO_ZONA / 2
 
-    # Bonus para principiantes: especie pacífica, no muy grande y de tanque medio.
+    # Bonus para principiante
     if (
         principiantes
         and especie.temperament == "pacifico"
@@ -650,7 +612,7 @@ def _construir_variante(
     principiantes,
     plantas,
 ):
-    """Construye un setup voraz a partir de una especie ancla."""
+    """Construye un setup a partir de una especie ancla."""
     elegidas = [ancla]
     cantidades = {ancla.id: max(1, ancla.min_group_size)}
     puntajes = [
@@ -729,7 +691,7 @@ def _construir_variante(
         ventana["ph_min"] = max(ventana["ph_min"], mejor.ph_min)
         ventana["ph_max"] = min(ventana["ph_max"], mejor.ph_max)
 
-    # Plantas al final, solo si el usuario las pidió.
+    # Plantas al final
     plantas_elegidas = []
     if plantas:
         consulta = Species.objects.filter(
@@ -891,10 +853,7 @@ def generar_setups(
     target_ph_max=None,
     gh=None,
 ):
-    """Genera hasta tres setups con un algoritmo voraz.
 
-    Devuelve {"results": [AquariumSetup], "message": "..."} o {"error": "..."}.
-    """
     volumen = _entero(volume_liters, 0)
     if volumen <= 0:
         return {"error": "El volumen debe ser un número entero mayor que cero."}
@@ -927,8 +886,8 @@ def generar_setups(
     if ph_min is not None and ph_max is not None and ph_min > ph_max:
         return {"error": "El pH mínimo no puede ser mayor que el máximo."}
 
-    # Paso 2: preselección por litros y temática, tal como indica el flujo.
-    # El agua del formulario se usa para avisar, no para descartar especies.
+    # preseleccion
+
     consulta = Species.objects.filter(
         min_tank_liters__lte=volumen, kind__in=["pez", "invertebrado"]
     )
@@ -944,7 +903,7 @@ def generar_setups(
             "message": "Sin resultados: no hay especies que cumplan esas preferencias.",
         }
 
-    # Paso 3 y 4: hasta tres anclas distintas.
+    # anclas
     peces = [s for s in candidatas if s.kind == "pez"]
     base_anclas = peces if peces else candidatas
     anclas = sorted(
@@ -985,7 +944,7 @@ def generar_setups(
             "message": "Sin resultados: no se pudo construir un setup válido.",
         }
 
-    # Paso 6: ordenar y marcar la mejor opción.
+    # ordenar y marcar la mejor opcion
     variantes.sort(key=lambda v: (-v["score"], v["items"][0]["species"].id))
     resultados = []
     for indice, variante in enumerate(variantes[:3]):
@@ -1016,12 +975,9 @@ def generar_setups(
     return {"results": resultados, "message": ""}
 
 
-# ---------------------------------------------------------------------------
-# 4. Recomendaciones de expansión
-# ---------------------------------------------------------------------------
+# 4. Recomendacion expansion
 
 def recomendar_expansion(volume_liters, items):
-    """Sugiere especies que se pueden añadir sin romper el ecosistema."""
     volumen = _entero(volume_liters, 0)
     if volumen <= 0:
         return {
